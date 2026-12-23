@@ -12,9 +12,12 @@ import (
 )
 
 // Span is a run of text; a highlighted span is drawn with colors inverted.
+// Divider spans are blank gaps the block's vertical divider runs through:
+// the renderer draws one short line centered in them, not text.
 type Span struct {
 	Text      string
 	Highlight bool
+	Divider   bool
 }
 
 type Line []Span
@@ -78,11 +81,12 @@ func ZoneLine(now time.Time, zones []Zone) Line {
 
 const (
 	monthWidth = 20
-	monthGap   = " | "
+	monthGap   = "      "
 )
 
 // Calendar lays out the month of today and the following month side by
-// side, in the style of cal(1), with today highlighted.
+// side, in the style of cal(1), with today highlighted and a divider gap
+// between the months.
 func Calendar(today time.Time, firstWeekday time.Weekday) Block {
 	first := time.Date(today.Year(), today.Month(), 1, 0, 0, 0, 0, today.Location())
 	current := month(first, firstWeekday, today.Day())
@@ -92,7 +96,7 @@ func Calendar(today time.Time, firstWeekday time.Weekday) Block {
 	block := make(Block, 0, rows)
 	for i := range rows {
 		line := append(Line{}, rowOrBlank(current, i)...)
-		line = append(line, Span{Text: monthGap})
+		line = append(line, Span{Text: monthGap, Divider: true})
 		line = append(line, rowOrBlank(next, i)...)
 		block = append(block, merge(line))
 	}
@@ -158,7 +162,7 @@ func center(s string, width int) string {
 func merge(l Line) Line {
 	var out Line
 	for _, s := range l {
-		if n := len(out); n > 0 && out[n-1].Highlight == s.Highlight {
+		if n := len(out); n > 0 && out[n-1].Highlight == s.Highlight && out[n-1].Divider == s.Divider {
 			out[n-1].Text += s.Text
 			continue
 		}
