@@ -64,19 +64,26 @@ run logs a warning until it is fixed. Outside systemd, without
 `XDG_RUNTIME_DIR`, the run lock lives there too, so an unwritable state
 directory then stops the wallpaper from updating at all.
 
-Upgrading from the fortune version: replace the `[fortune]` section of
-`config.toml` with `[quote]` (see the example config) and delete `dir`,
-`max_length` and `rotate`. A disabled fortune does not carry over: if you
-had `enabled = false` under `[fortune]`, set it under `[quote]`, or the quote
-is fetched from dummyjson. Leftover keys are ignored but logged as warnings
-on every run. The old `fortune.txt` in the state directory can be deleted.
+Upgrading from the fortune version: the old `fortune` settings are gone; a
+disabled fortune does not carry over, so set `enabled: false` under `quote`
+if you want no quote fetched from dummyjson. The old `fortune.txt` in the
+state directory can be deleted.
 
 ## Configure
 
-Copy [`config.example.toml`](config.example.toml) to
-`~/.config/background-image/config.toml`. Colors, font, timer interval, week
-start, time zones and the quote (on/off, API URL, wrap width) are all
-settable. After changing `interval`, run `background-image -install` again.
+Copy [`config.example.yaml`](config.example.yaml) to
+`~/.config/background-image/config.yaml` and edit it. Colors, font and font
+size, timer interval, week start, time zones and the quote (on/off, API URL,
+wrap width) are all settable; leave out any key to keep its default. Keys
+that match no setting are ignored with a warning on every run. After
+changing `interval`, run `background-image -install` again.
+
+Durations need a unit (`interval: 10s`, not `10`). Quote hex colors
+(`foreground: "#e0e0e0"`), since `#` starts a YAML comment.
+
+Upgrading from a TOML config: `config.toml` is no longer read (a warning
+says so while it is the only config file); rewrite its settings in
+`config.yaml` following the example.
 
 Other flags: `-o out.png [-size 1920x1080]` renders to a file instead of the
 root window, `-config PATH`, `-version`.

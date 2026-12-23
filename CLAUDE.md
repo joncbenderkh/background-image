@@ -23,7 +23,7 @@ no GitHub closing keywords. The workflow (start, reference, finish) is in
   pixmap set like hsetroot: `_XROOTPMAP_ID` / `ESETROOT_PMAP_ID`,
   `RetainPermanent`, previous owner killed so pixmaps do not leak), systemd
   via `github.com/coreos/go-systemd/v22/dbus`, config via
-  `github.com/BurntSushi/toml`, the daily quote via `net/http` from
+  `go.yaml.in/yaml/v3` (`config.yaml`; unknown keys warn), the daily quote via `net/http` from
   `https://dummyjson.com/quotes/random` (cached per local day in the state
   dir, retried every 5 minutes while offline).
 - Defaults: white on black, 10s interval, quote on.
