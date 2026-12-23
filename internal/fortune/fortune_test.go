@@ -41,16 +41,48 @@ func TestCurrentRotates(t *testing.T) {
 	dir := t.TempDir()
 	writeFile(t, filepath.Join(dir, "cookie"), "new\n")
 	state := filepath.Join(t.TempDir(), "sub", "fortune.txt")
-	now := time.Now()
 
-	if got, _ := Current(dir, state, 100, time.Minute, now); got != "new" {
+	if got, _ := Current(dir, state, 100, time.Minute, time.Now()); got != "new" {
 		t.Fatalf("first pick %q", got)
 	}
 	writeFile(t, state, "cached")
+	now := time.Now()
 	if got, _ := Current(dir, state, 100, time.Minute, now); got != "cached" {
 		t.Errorf("within rotation got %q", got)
 	}
 	if got, _ := Current(dir, state, 100, time.Minute, now.Add(2*time.Minute)); got != "new" {
 		t.Errorf("after rotation got %q", got)
+	}
+}
+
+func TestPickSkipsUnreadableFiles(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "good"), "readable\n")
+	locked := filepath.Join(dir, "locked")
+	writeFile(t, locked, "secret\n")
+	if err := os.Chmod(locked, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.ReadFile(locked); err == nil {
+		t.Skip("running with permission to read mode-000 files")
+	}
+	for range 10 {
+		if got, err := Pick(dir, 100); err != nil || got != "readable" {
+			t.Fatalf("Pick = %q, %v", got, err)
+		}
+	}
+}
+
+func TestCurrentRotatesFutureDatedState(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "cookie"), "new\n")
+	state := filepath.Join(t.TempDir(), "fortune.txt")
+	writeFile(t, state, "old")
+	now := time.Now()
+	if err := os.Chtimes(state, now.Add(24*time.Hour), now.Add(24*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := Current(dir, state, 100, time.Minute, now.Add(time.Hour)); got != "new" {
+		t.Errorf("future-dated state kept %q", got)
 	}
 }

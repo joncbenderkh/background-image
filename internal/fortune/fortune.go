@@ -15,9 +15,10 @@ import (
 )
 
 // Current returns the fortune cached at statePath, replacing it with a new
-// pick from dir once it is older than rotate.
+// pick from dir once it is older than rotate. A failure to save the new
+// pick is returned alongside it, so the caller can still show it.
 func Current(dir, statePath string, maxLength int, rotate time.Duration, now time.Time) (string, error) {
-	if info, err := os.Stat(statePath); err == nil && now.Sub(info.ModTime()) < rotate {
+	if info, err := os.Stat(statePath); err == nil && fresh(now.Sub(info.ModTime()), rotate) {
 		if text, err := os.ReadFile(statePath); err == nil {
 			return string(text), nil
 		}
@@ -27,7 +28,7 @@ func Current(dir, statePath string, maxLength int, rotate time.Duration, now tim
 		return "", err
 	}
 	if err := os.MkdirAll(filepath.Dir(statePath), 0o755); err != nil {
-		return "", err
+		return text, err
 	}
 	return text, os.WriteFile(statePath, []byte(text), 0o644)
 }
@@ -40,13 +41,15 @@ func Pick(dir string, maxLength int) (string, error) {
 		return "", err
 	}
 	var short []string
+	var readErr error
 	for _, e := range entries {
 		if !e.Type().IsRegular() || filepath.Ext(e.Name()) != "" {
 			continue
 		}
 		all, err := read(filepath.Join(dir, e.Name()))
 		if err != nil {
-			return "", err
+			readErr = err
+			continue
 		}
 		for _, f := range all {
 			if len(f) <= maxLength {
@@ -55,7 +58,7 @@ func Pick(dir string, maxLength int) (string, error) {
 		}
 	}
 	if len(short) == 0 {
-		return "", errors.New("fortune: no fortunes found in " + dir)
+		return "", errors.Join(errors.New("fortune: no fortunes found in "+dir), readErr)
 	}
 	return short[rand.IntN(len(short))], nil
 }
@@ -98,4 +101,10 @@ func DefaultStatePath() string {
 		dir = filepath.Join(os.Getenv("HOME"), ".local", "state")
 	}
 	return filepath.Join(dir, "background-image", "fortune.txt")
+}
+
+// fresh treats a negative age (state written while the clock ran ahead) as
+// stale, so a corrected clock cannot pin one fortune for hours.
+func fresh(age, rotate time.Duration) bool {
+	return age >= 0 && age < rotate
 }
