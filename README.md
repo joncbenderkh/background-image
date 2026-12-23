@@ -6,20 +6,14 @@ monitor. A user systemd timer re-renders it every 10 seconds by default.
 
 ```
 Wed 2026-12-23 12:50:31
-
 ---------
-
     December 2026         January 2027
 Su Mo Tu We Th Fr Sa  Su Mo Tu We Th Fr Sa
        1  2  3  4  5                  1  2
 ...
-
 ---------
-
 12-23 12:50:31 ICT   12-23 00:50:31 EST
-
 ---------
-
 I'm successful because I'm lucky.  The harder I work, the luckier I get.
 ```
 

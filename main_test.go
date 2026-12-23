@@ -162,3 +162,30 @@ func TestLogfPrefixesEveryLine(t *testing.T) {
 		t.Errorf("got %q", got)
 	}
 }
+
+func TestComposeSeparatesEverySection(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "cookie"), []byte("hello\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	full := config.Default()
+	full.Fortune.Dir = dir
+	bare := config.Default()
+	bare.TimeZones = nil
+	bare.Fortune.Enabled = false
+
+	for name, tc := range map[string]struct {
+		cfg    config.Config
+		blocks int
+	}{"all sections": {full, 7}, "date and calendar only": {bare, 3}} {
+		blocks := compose(tc.cfg, time.Now(), true)
+		if len(blocks) != tc.blocks {
+			t.Fatalf("%s: got %d blocks, want %d", name, len(blocks), tc.blocks)
+		}
+		for i, b := range blocks {
+			if isSeparator := b[0].String() == "---------"; isSeparator != (i%2 == 1) {
+				t.Errorf("%s: block %d separator=%v", name, i, isSeparator)
+			}
+		}
+	}
+}

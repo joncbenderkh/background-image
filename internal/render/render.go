@@ -42,7 +42,8 @@ type Painter struct {
 }
 
 // Paint fills dst and draws blocks top-down, centered horizontally in each
-// of the areas (one per monitor), separated by one blank line. Drawing is
+// of the areas (one per monitor), stacked with no gap: the separator lines
+// layout.Separated inserts are the spacing between sections. Drawing is
 // clipped to each area so one monitor's copy never spills onto another.
 func (p Painter) Paint(dst *image.RGBA, areas []image.Rectangle, blocks []layout.Block) {
 	draw.Draw(dst, dst.Bounds(), image.NewUniform(p.Background), image.Point{}, draw.Src)
@@ -70,7 +71,6 @@ func (p Painter) paintArea(dst draw.Image, area image.Rectangle, blocks []layout
 			}
 			baseline += lineHeight
 		}
-		baseline += lineHeight
 	}
 }
 
