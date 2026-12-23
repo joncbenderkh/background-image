@@ -23,15 +23,16 @@ no GitHub closing keywords. The workflow (start, reference, finish) is in
   pixmap set like hsetroot: `_XROOTPMAP_ID` / `ESETROOT_PMAP_ID`,
   `RetainPermanent`, previous owner killed so pixmaps do not leak), systemd
   via `github.com/coreos/go-systemd/v22/dbus`, config via
-  `github.com/BurntSushi/toml`, fortunes read straight from the
-  `/usr/share/games/fortune` text files.
-- Defaults: white on black, 10s interval, fortune on.
+  `github.com/BurntSushi/toml`, the daily quote via `net/http` from
+  `https://dummyjson.com/quotes/random` (cached per local day in the state
+  dir, retried every 5 minutes while offline).
+- Defaults: white on black, 10s interval, quote on.
 - Version source of truth: `version` const in `main.go` (tag `vX.Y.Z` mirrors it).
 
 ## Layout
 
 `main.go` wires `internal/config`, `internal/layout` (date, cal-style
-calendar, zone line, wrapping), `internal/fortune`, `internal/render`,
+calendar, zone line, wrapping), `internal/quote`, `internal/render`,
 `internal/xroot`, `internal/units`.
 
 ## Commands

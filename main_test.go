@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"syscall"
@@ -15,9 +17,21 @@ import (
 	"github.com/joncbenderkh/background-image/internal/config"
 )
 
-func TestComposeSkipsUnavailableFortune(t *testing.T) {
+// quoteServer serves one fixed quote and counts requests.
+func quoteServer(t *testing.T) (config.Quote, *int) {
+	t.Helper()
+	hits := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits++
+		fmt.Fprint(w, `{"quote":"hello","author":"someone"}`)
+	}))
+	t.Cleanup(srv.Close)
+	return config.Quote{Enabled: true, URL: srv.URL, Wrap: 80}, &hits
+}
+
+func TestComposeSkipsUnavailableQuote(t *testing.T) {
 	cfg := config.Default()
-	cfg.Fortune.Dir = filepath.Join(t.TempDir(), "missing")
+	cfg.Quote.URL = "http://127.0.0.1:1/unreachable"
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	blocks := compose(cfg, time.Now(), false)
 	if len(blocks) != 5 {
@@ -25,17 +39,27 @@ func TestComposeSkipsUnavailableFortune(t *testing.T) {
 	}
 }
 
-func TestPreviewLeavesFortuneStateAlone(t *testing.T) {
-	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "cookie"), []byte("hello\n"), 0o644); err != nil {
-		t.Fatal(err)
+func TestComposeShowsQuoteWithAuthor(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	cfg := config.Default()
+	cfg.Quote, _ = quoteServer(t)
+	blocks := compose(cfg, time.Now(), false)
+	if len(blocks) != 7 {
+		t.Fatalf("got %d blocks, want the quote included", len(blocks))
 	}
+	last := blocks[len(blocks)-1]
+	if len(last) != 2 || last[0].String() != "hello" || last[1].String() != "                -- someone" {
+		t.Errorf("quote block %q", last)
+	}
+}
+
+func TestPreviewLeavesQuoteStateAlone(t *testing.T) {
 	state := t.TempDir()
 	t.Setenv("XDG_STATE_HOME", state)
 	cfg := config.Default()
-	cfg.Fortune.Dir = dir
+	cfg.Quote, _ = quoteServer(t)
 	if blocks := compose(cfg, time.Now(), true); len(blocks) != 7 {
-		t.Fatalf("got %d blocks, want the fortune included", len(blocks))
+		t.Fatalf("got %d blocks, want the quote included", len(blocks))
 	}
 	if entries, _ := os.ReadDir(state); len(entries) != 0 {
 		t.Errorf("preview wrote state: %v", entries)
@@ -115,20 +139,16 @@ func TestRootRunWithoutXIsSilent(t *testing.T) {
 	}
 }
 
-func TestComposeShowsFortuneWhenStateUnwritable(t *testing.T) {
-	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "cookie"), []byte("hello\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+func TestComposeShowsQuoteWhenStateUnwritable(t *testing.T) {
 	state := filepath.Join(t.TempDir(), "file")
 	if err := os.WriteFile(state, nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("XDG_STATE_HOME", state) // a file, so the state dir cannot be created
 	cfg := config.Default()
-	cfg.Fortune.Dir = dir
+	cfg.Quote, _ = quoteServer(t)
 	if blocks := compose(cfg, time.Now(), false); len(blocks) != 7 {
-		t.Fatalf("got %d blocks, want the fortune shown", len(blocks))
+		t.Fatalf("got %d blocks, want the quote shown", len(blocks))
 	}
 }
 
@@ -164,15 +184,12 @@ func TestLogfPrefixesEveryLine(t *testing.T) {
 }
 
 func TestComposeSeparatesEverySection(t *testing.T) {
-	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "cookie"), []byte("hello\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	full := config.Default()
-	full.Fortune.Dir = dir
+	full.Quote, _ = quoteServer(t)
 	bare := config.Default()
 	bare.TimeZones = nil
-	bare.Fortune.Enabled = false
+	bare.Quote.Enabled = false
 
 	for name, tc := range map[string]struct {
 		cfg    config.Config
