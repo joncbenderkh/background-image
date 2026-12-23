@@ -6,7 +6,9 @@ import (
 	"image/color"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -29,26 +31,35 @@ func TestParseColor(t *testing.T) {
 	}
 }
 
-func TestLoadOverridesDefaults(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "config.toml")
-	body := `foreground = "#00ff00"
-interval = "30s"
-[quote]
-enabled = false
-[[timezones]]
-zone = "UTC"
-`
+// writeConfig writes body as config.yaml in a fresh directory.
+func writeConfig(t *testing.T, body string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "config.yaml")
 	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	cfg, _, err := Load(path, true)
-	if err != nil {
-		t.Fatal(err)
+	return path
+}
+
+func TestLoadOverridesDefaults(t *testing.T) {
+	path := writeConfig(t, `foreground: "#00ff00"
+font: ""
+font_size: 28
+interval: 30s
+week_start: monday
+quote:
+  enabled: false
+timezones:
+  - zone: UTC
+`)
+	cfg, warnings, err := Load(path, true)
+	if err != nil || len(warnings) != 0 {
+		t.Fatalf("Load: %v, warnings %q", err, warnings)
 	}
-	if cfg.Foreground != "#00ff00" || cfg.Background != "black" {
-		t.Errorf("colors %q/%q", cfg.Foreground, cfg.Background)
+	if cfg.Foreground != "#00ff00" || cfg.Background != "black" || cfg.Font != "" || cfg.FontSize != 28 {
+		t.Errorf("got %+v", cfg)
 	}
-	if cfg.Interval != 30*time.Second || cfg.Quote.Enabled || cfg.Quote.Wrap != 80 {
+	if cfg.Interval != 30*time.Second || cfg.WeekStart != "monday" || cfg.Quote.Enabled || cfg.Quote.Wrap != 80 {
 		t.Errorf("got %+v", cfg)
 	}
 	if len(cfg.TimeZones) != 1 || cfg.TimeZones[0] != (TimeZone{Zone: "UTC"}) {
@@ -57,12 +68,45 @@ zone = "UTC"
 }
 
 func TestLoadMissingFile(t *testing.T) {
-	missing := filepath.Join(t.TempDir(), "none.toml")
+	missing := filepath.Join(t.TempDir(), "none.yaml")
 	if _, _, err := Load(missing, false); err != nil {
 		t.Errorf("implicit missing config: %v", err)
 	}
 	if _, _, err := Load(missing, true); err == nil {
 		t.Error("explicit missing config accepted")
+	}
+}
+
+func TestLoadEmptyFileUsesDefaults(t *testing.T) {
+	cfg, warnings, err := Load(writeConfig(t, "# nothing set\n"), true)
+	if err != nil || len(warnings) != 0 || cfg.FontSize != Default().FontSize {
+		t.Errorf("got %+v, %q, %v", cfg, warnings, err)
+	}
+}
+
+func TestLoadWarnsAboutLeftoverTOML(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "config.toml"), []byte("font_size = 40\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, warnings, err := Load(filepath.Join(dir, "config.yaml"), false)
+	if err != nil || cfg.FontSize != Default().FontSize {
+		t.Fatalf("got %+v, %v", cfg, err)
+	}
+	if len(warnings) != 1 || !strings.Contains(warnings[0], "config.toml is no longer read") {
+		t.Errorf("warnings %q", warnings)
+	}
+}
+
+func TestLoadRejectsBadYAML(t *testing.T) {
+	for name, body := range map[string]string{
+		"syntax":            "timezones: [",
+		"bare int duration": "interval: 10\n",
+		"wrong type":        "font_size: big\n",
+	} {
+		if _, _, err := Load(writeConfig(t, body), true); err == nil {
+			t.Errorf("%s accepted", name)
+		}
 	}
 }
 
@@ -84,29 +128,46 @@ func TestValidateRejects(t *testing.T) {
 }
 
 func TestLoadKeepsDefaultZonesWhenUnset(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "config.toml")
-	if err := os.WriteFile(path, []byte(`background = "navy"`+"\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	cfg, _, err := Load(path, true)
+	cfg, _, err := Load(writeConfig(t, "background: navy\n"), true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(cfg.TimeZones) != len(Default().TimeZones) || cfg.TimeZones[0] != Default().TimeZones[0] {
+	if !slices.Equal(cfg.TimeZones, Default().TimeZones) {
 		t.Errorf("timezones %+v", cfg.TimeZones)
 	}
 }
 
 func TestLoadReportsUnknownKeys(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "config.toml")
-	if err := os.WriteFile(path, []byte("fontsize = 48\n[fortunes]\nenabled = false\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	_, unknown, err := Load(path, true)
+	path := writeConfig(t, `fontsize: 48
+fortune:
+  enabled: false
+quote:
+  urll: https://example.com
+timezones:
+  - zone: UTC
+    lable: Z
+`)
+	_, warnings, err := Load(path, true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(unknown, []string{"fontsize", "fortunes", "fortunes.enabled"}) {
-		t.Errorf("unknown keys %q", unknown)
+	want := []string{"fontsize", "fortune", "quote.urll", "timezones.lable"}
+	if len(warnings) != len(want) {
+		t.Fatalf("warnings %q, want one per key in %q", warnings, want)
+	}
+	for i, key := range want {
+		if !strings.Contains(warnings[i], `unknown key "`+key+`"`) {
+			t.Errorf("warning %d = %q, want key %q", i, warnings[i], key)
+		}
+	}
+}
+
+func TestExampleConfigMatchesDefaults(t *testing.T) {
+	cfg, warnings, err := Load(filepath.Join("..", "..", "config.example.yaml"), true)
+	if err != nil || len(warnings) != 0 {
+		t.Fatalf("Load: %v, warnings %q", err, warnings)
+	}
+	if !reflect.DeepEqual(cfg, Default()) {
+		t.Errorf("example config\n%+v\ndiffers from defaults\n%+v", cfg, Default())
 	}
 }

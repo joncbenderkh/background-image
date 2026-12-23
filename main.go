@@ -52,7 +52,7 @@ func logf(level int, format string, args ...any) {
 }
 
 func run() error {
-	configPath := flag.String("config", config.DefaultPath(), "path to the TOML config file")
+	configPath := flag.String("config", config.DefaultPath(), "path to the YAML config file")
 	output := flag.String("o", "", "write a PNG to this path instead of setting the root window")
 	size := flag.String("size", "1920x1080", "image size for -o, as WIDTHxHEIGHT")
 	install := flag.Bool("install", false, "install and start the user systemd timer, then exit")
@@ -66,9 +66,9 @@ func run() error {
 	explicitConfig := false
 	flag.Visit(func(f *flag.Flag) { explicitConfig = explicitConfig || f.Name == "config" })
 	load := func() (config.Config, error) {
-		cfg, unknown, err := config.Load(*configPath, explicitConfig)
-		for _, key := range unknown {
-			logf(levelWarning, "config %s: unknown key %q ignored", *configPath, key)
+		cfg, warnings, err := config.Load(*configPath, explicitConfig)
+		for _, w := range warnings {
+			logf(levelWarning, "%s", w)
 		}
 		return cfg, err
 	}
