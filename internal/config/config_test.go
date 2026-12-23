@@ -68,11 +68,12 @@ func TestLoadMissingFile(t *testing.T) {
 
 func TestValidateRejects(t *testing.T) {
 	for name, mutate := range map[string]func(*Config){
-		"color":     func(c *Config) { c.Background = "nope" },
-		"interval":  func(c *Config) { c.Interval = 0 },
-		"week":      func(c *Config) { c.WeekStart = "friday" },
-		"zone":      func(c *Config) { c.TimeZones = []TimeZone{{Zone: "Mars/Olympus"}} },
-		"quote url": func(c *Config) { c.Quote.URL = "dummyjson.com/quotes/random" },
+		"color":      func(c *Config) { c.Background = "nope" },
+		"interval":   func(c *Config) { c.Interval = 0 },
+		"week":       func(c *Config) { c.WeekStart = "friday" },
+		"zone":       func(c *Config) { c.TimeZones = []TimeZone{{Zone: "Mars/Olympus"}} },
+		"quote url":  func(c *Config) { c.Quote.URL = "dummyjson.com/quotes/random" },
+		"quote wrap": func(c *Config) { c.Quote.Wrap = 0 },
 	} {
 		cfg := Default()
 		mutate(&cfg)

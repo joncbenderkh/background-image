@@ -10,19 +10,21 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
 
 	"github.com/joncbenderkh/background-image/internal/config"
+	"github.com/joncbenderkh/background-image/internal/layout"
 )
 
 // quoteServer serves one fixed quote and counts requests.
-func quoteServer(t *testing.T) (config.Quote, *int) {
+func quoteServer(t *testing.T) (config.Quote, *atomic.Int32) {
 	t.Helper()
-	hits := 0
+	var hits atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		hits++
+		hits.Add(1)
 		fmt.Fprint(w, `{"quote":"hello","author":"someone"}`)
 	}))
 	t.Cleanup(srv.Close)
@@ -33,7 +35,7 @@ func TestComposeSkipsUnavailableQuote(t *testing.T) {
 	cfg := config.Default()
 	cfg.Quote.URL = "http://127.0.0.1:1/unreachable"
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
-	blocks := compose(cfg, time.Now(), false)
+	blocks := compose(cfg, time.Now, false)
 	if len(blocks) != 5 {
 		t.Fatalf("got %d blocks, want date, calendar and zones with separators", len(blocks))
 	}
@@ -43,7 +45,7 @@ func TestComposeShowsQuoteWithAuthor(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	cfg := config.Default()
 	cfg.Quote, _ = quoteServer(t)
-	blocks := compose(cfg, time.Now(), false)
+	blocks := compose(cfg, time.Now, false)
 	if len(blocks) != 7 {
 		t.Fatalf("got %d blocks, want the quote included", len(blocks))
 	}
@@ -58,7 +60,7 @@ func TestPreviewLeavesQuoteStateAlone(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", state)
 	cfg := config.Default()
 	cfg.Quote, _ = quoteServer(t)
-	if blocks := compose(cfg, time.Now(), true); len(blocks) != 7 {
+	if blocks := compose(cfg, time.Now, true); len(blocks) != 7 {
 		t.Fatalf("got %d blocks, want the quote included", len(blocks))
 	}
 	if entries, _ := os.ReadDir(state); len(entries) != 0 {
@@ -139,7 +141,7 @@ func TestRootRunWithoutXIsSilent(t *testing.T) {
 	}
 }
 
-func TestComposeShowsQuoteWhenStateUnwritable(t *testing.T) {
+func TestComposeSkipsQuoteWhenStateUnwritable(t *testing.T) {
 	state := filepath.Join(t.TempDir(), "file")
 	if err := os.WriteFile(state, nil, 0o644); err != nil {
 		t.Fatal(err)
@@ -147,8 +149,8 @@ func TestComposeShowsQuoteWhenStateUnwritable(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", state) // a file, so the state dir cannot be created
 	cfg := config.Default()
 	cfg.Quote, _ = quoteServer(t)
-	if blocks := compose(cfg, time.Now(), false); len(blocks) != 7 {
-		t.Fatalf("got %d blocks, want the quote shown", len(blocks))
+	if blocks := compose(cfg, time.Now, false); len(blocks) != 5 {
+		t.Fatalf("got %d blocks, want no quote: nothing is fetched without writable state", len(blocks))
 	}
 }
 
@@ -195,7 +197,7 @@ func TestComposeSeparatesEverySection(t *testing.T) {
 		cfg    config.Config
 		blocks int
 	}{"all sections": {full, 7}, "date and calendar only": {bare, 3}} {
-		blocks := compose(tc.cfg, time.Now(), true)
+		blocks := compose(tc.cfg, time.Now, true)
 		if len(blocks) != tc.blocks {
 			t.Fatalf("%s: got %d blocks, want %d", name, len(blocks), tc.blocks)
 		}
@@ -204,5 +206,34 @@ func TestComposeSeparatesEverySection(t *testing.T) {
 				t.Errorf("%s: block %d separator=%v", name, i, isSeparator)
 			}
 		}
+	}
+}
+
+func TestPreviewWithCachedQuoteMakesNoRequest(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	cfg := config.Default()
+	var hits *atomic.Int32
+	cfg.Quote, hits = quoteServer(t)
+	compose(cfg, time.Now, false) // caches today's quote
+	compose(cfg, time.Now, true)
+	if n := hits.Load(); n != 1 {
+		t.Errorf("%d requests, want 1: the preview should reuse the cache", n)
+	}
+}
+
+func TestComposeReadsClockAfterQuote(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	cfg := config.Default()
+	cfg.Quote, _ = quoteServer(t)
+	base := time.Date(2026, 12, 23, 9, 0, 0, 0, time.Local)
+	calls := 0
+	clock := func() time.Time {
+		calls++
+		return base.Add(time.Duration(calls) * time.Second)
+	}
+	blocks := compose(cfg, clock, false)
+	want := layout.DateLine(base.Add(time.Duration(calls) * time.Second)).String()
+	if got := blocks[0][0].String(); calls < 2 || got != want {
+		t.Errorf("date line %q after %d clock reads, want %q: the last read, after the quote", got, calls, want)
 	}
 }

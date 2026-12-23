@@ -100,7 +100,7 @@ func renderPreview(cfg config.Config, output, size string) error {
 		return err
 	}
 	img := image.NewRGBA(image.Rect(0, 0, w, h))
-	painter.Paint(img, []image.Rectangle{img.Rect}, compose(cfg, time.Now(), true))
+	painter.Paint(img, []image.Rectangle{img.Rect}, compose(cfg, time.Now, true))
 	return writePNG(output, img)
 }
 
@@ -131,7 +131,7 @@ func renderRoot(load func() (config.Config, error)) error {
 		return err
 	}
 	img := image.NewRGBA(display.Size())
-	painter.Paint(img, display.Monitors(), compose(cfg, time.Now(), false))
+	painter.Paint(img, display.Monitors(), compose(cfg, time.Now, false))
 	return display.SetBackground(img)
 }
 
@@ -151,7 +151,17 @@ func newPainter(cfg config.Config) (render.Painter, error) {
 
 // compose builds the wallpaper text. A preview shows the cached quote, or
 // fetches one, without touching the day's quote state.
-func compose(cfg config.Config, now time.Time, preview bool) []layout.Block {
+// The quote is resolved first, because a fetch can take seconds, and the
+// clock is read afterwards so the times drawn are current.
+func compose(cfg config.Config, clock func() time.Time, preview bool) []layout.Block {
+	var quoteBlock layout.Block
+	if q := cfg.Quote; q.Enabled {
+		if text := quoteText(q, clock, preview); text != "" {
+			quoteBlock = layout.Wrap(text, q.Wrap)
+		}
+	}
+	now := clock()
+
 	firstWeekday, _ := cfg.FirstWeekday()
 	zones := make([]layout.Zone, 0, len(cfg.TimeZones))
 	for _, tz := range cfg.TimeZones {
@@ -166,19 +176,16 @@ func compose(cfg config.Config, now time.Time, preview bool) []layout.Block {
 	if len(zones) > 0 {
 		sections = append(sections, layout.Block{layout.ZoneLine(now, zones)})
 	}
-	if q := cfg.Quote; q.Enabled {
-		if text := quoteText(q, now, preview); text != "" {
-			sections = append(sections, layout.Wrap(text, q.Wrap))
-		}
+	if quoteBlock != nil {
+		sections = append(sections, quoteBlock)
 	}
 	return layout.Separated(sections)
 }
 
-var httpClient = &http.Client{Timeout: 5 * time.Second}
+var httpClient = &http.Client{Timeout: 3 * time.Second}
 
-func quoteText(cfg config.Quote, now time.Time, preview bool) string {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
+func quoteText(cfg config.Quote, clock func() time.Time, preview bool) string {
+	ctx := context.Background()
 	statePath := quote.DefaultStatePath(config.StateDir())
 	var q quote.Quote
 	var err error
@@ -187,7 +194,7 @@ func quoteText(cfg config.Quote, now time.Time, preview bool) string {
 			q, err = quote.Fetch(ctx, httpClient, cfg.URL)
 		}
 	} else {
-		q, err = quote.Daily(ctx, httpClient, cfg.URL, statePath, now)
+		q, err = quote.Daily(ctx, httpClient, cfg.URL, statePath, clock)
 	}
 	if err != nil {
 		logf(levelWarning, "quote: %v", err)
