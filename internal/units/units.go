@@ -68,8 +68,8 @@ func Dir() (string, error) {
 	return filepath.Join(cfg, "systemd", "user"), nil
 }
 
-// Install writes both units, reloads the user manager, enables the timer
-// and restarts it so a changed interval takes effect.
+// Install writes both units, enables the timer, reloads the user manager
+// and restarts the timer so a changed interval takes effect.
 func Install(ctx context.Context, execArgs []string, interval time.Duration) error {
 	dir, err := Dir()
 	if err != nil {
@@ -90,11 +90,13 @@ func Install(ctx context.Context, execArgs []string, interval time.Duration) err
 		return fmt.Errorf("connect to user systemd: %w", err)
 	}
 	defer conn.Close()
-	if err := conn.ReloadContext(ctx); err != nil {
-		return fmt.Errorf("daemon-reload: %w", err)
-	}
 	if _, _, err := conn.EnableUnitFilesContext(ctx, []string{Timer}, false, true); err != nil {
 		return fmt.Errorf("enable %s: %w", Timer, err)
+	}
+	// Reload after enabling: creating timers.target.wants changes the
+	// directories systemd scans, which would leave both units stale.
+	if err := conn.ReloadContext(ctx); err != nil {
+		return fmt.Errorf("daemon-reload: %w", err)
 	}
 	done := make(chan string, 1)
 	if _, err := conn.RestartUnitContext(ctx, Timer, "replace", done); err != nil {
