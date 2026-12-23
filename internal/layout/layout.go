@@ -78,7 +78,7 @@ func ZoneLine(now time.Time, zones []Zone) Line {
 
 const (
 	monthWidth = 20
-	monthGap   = "  "
+	monthGap   = " | "
 )
 
 // Calendar lays out the month of today and the following month side by
