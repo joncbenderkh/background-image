@@ -1,0 +1,142 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// Package config loads the wallpaper settings from a TOML file.
+package config
+
+import (
+	"errors"
+	"fmt"
+	"image/color"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/BurntSushi/toml"
+	"golang.org/x/image/colornames"
+)
+
+type TimeZone struct {
+	Zone  string `toml:"zone"`
+	Label string `toml:"label"`
+}
+
+type Fortune struct {
+	Enabled   bool          `toml:"enabled"`
+	Dir       string        `toml:"dir"`
+	MaxLength int           `toml:"max_length"`
+	Wrap      int           `toml:"wrap"`
+	Rotate    time.Duration `toml:"rotate"`
+}
+
+type Config struct {
+	Foreground string        `toml:"foreground"`
+	Background string        `toml:"background"`
+	Font       string        `toml:"font"`
+	FontSize   float64       `toml:"font_size"`
+	Interval   time.Duration `toml:"interval"`
+	WeekStart  string        `toml:"week_start"`
+	TimeZones  []TimeZone    `toml:"timezones"`
+	Fortune    Fortune       `toml:"fortune"`
+}
+
+func Default() Config {
+	return Config{
+		Foreground: "white",
+		Background: "black",
+		Font:       "/usr/share/fonts/google-noto-vf/NotoSansMono[wght].ttf",
+		FontSize:   32,
+		Interval:   10 * time.Second,
+		WeekStart:  "sunday",
+		TimeZones: []TimeZone{
+			{Zone: "Asia/Bangkok", Label: "ICT"},
+			{Zone: "America/New_York"},
+		},
+		Fortune: Fortune{
+			Enabled:   true,
+			Dir:       "/usr/share/games/fortune",
+			MaxLength: 100,
+			Wrap:      80,
+			Rotate:    110 * time.Second,
+		},
+	}
+}
+
+func DefaultPath() string {
+	dir, err := os.UserConfigDir()
+	if err != nil {
+		dir = filepath.Join(os.Getenv("HOME"), ".config")
+	}
+	return filepath.Join(dir, "background-image", "config.toml")
+}
+
+// Load reads path over the defaults. A missing file at the default path
+// yields the defaults; a missing file at an explicit path is an error.
+func Load(path string, explicit bool) (Config, error) {
+	cfg := Default()
+	if _, err := toml.DecodeFile(path, &cfg); err != nil {
+		if !explicit && errors.Is(err, fs.ErrNotExist) {
+			return cfg, cfg.Validate()
+		}
+		return cfg, fmt.Errorf("config %s: %w", path, err)
+	}
+	return cfg, cfg.Validate()
+}
+
+func (c Config) Validate() error {
+	if _, err := ParseColor(c.Foreground); err != nil {
+		return fmt.Errorf("foreground: %w", err)
+	}
+	if _, err := ParseColor(c.Background); err != nil {
+		return fmt.Errorf("background: %w", err)
+	}
+	if c.FontSize <= 0 {
+		return fmt.Errorf("font_size must be positive, got %v", c.FontSize)
+	}
+	if c.Interval < time.Second {
+		return fmt.Errorf("interval must be at least 1s, got %v", c.Interval)
+	}
+	if _, err := c.FirstWeekday(); err != nil {
+		return err
+	}
+	for _, tz := range c.TimeZones {
+		if _, err := time.LoadLocation(tz.Zone); err != nil {
+			return fmt.Errorf("timezone %q: %w", tz.Zone, err)
+		}
+	}
+	if c.Fortune.Enabled && (c.Fortune.MaxLength <= 0 || c.Fortune.Wrap <= 0) {
+		return errors.New("fortune max_length and wrap must be positive")
+	}
+	return nil
+}
+
+func (c Config) FirstWeekday() (time.Weekday, error) {
+	switch strings.ToLower(c.WeekStart) {
+	case "sunday":
+		return time.Sunday, nil
+	case "monday":
+		return time.Monday, nil
+	}
+	return 0, fmt.Errorf("week_start must be sunday or monday, got %q", c.WeekStart)
+}
+
+// ParseColor accepts an SVG color name or #rgb / #rrggbb hex.
+func ParseColor(s string) (color.RGBA, error) {
+	if c, ok := colornames.Map[strings.ToLower(s)]; ok {
+		return c, nil
+	}
+	hex, ok := strings.CutPrefix(s, "#")
+	if !ok || (len(hex) != 3 && len(hex) != 6) {
+		return color.RGBA{}, fmt.Errorf("unknown color %q", s)
+	}
+	if len(hex) == 3 {
+		hex = string([]byte{hex[0], hex[0], hex[1], hex[1], hex[2], hex[2]})
+	}
+	v, err := strconv.ParseUint(hex, 16, 32)
+	if err != nil {
+		return color.RGBA{}, fmt.Errorf("unknown color %q", s)
+	}
+	return color.RGBA{R: uint8(v >> 16), G: uint8(v >> 8), B: uint8(v), A: 0xff}, nil
+}
