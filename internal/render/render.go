@@ -42,11 +42,12 @@ type Painter struct {
 }
 
 // Paint fills dst and draws blocks top-down, centered horizontally in each
-// of the areas (one per monitor), separated by one blank line.
-func (p Painter) Paint(dst draw.Image, areas []image.Rectangle, blocks []layout.Block) {
+// of the areas (one per monitor), separated by one blank line. Drawing is
+// clipped to each area so one monitor's copy never spills onto another.
+func (p Painter) Paint(dst *image.RGBA, areas []image.Rectangle, blocks []layout.Block) {
 	draw.Draw(dst, dst.Bounds(), image.NewUniform(p.Background), image.Point{}, draw.Src)
 	for _, area := range areas {
-		p.paintArea(dst, area, blocks)
+		p.paintArea(dst.SubImage(area).(*image.RGBA), area, blocks)
 	}
 }
 
