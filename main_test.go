@@ -6,36 +6,62 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
 
 	"github.com/joncbenderkh/background-image/internal/config"
+	"github.com/joncbenderkh/background-image/internal/layout"
 )
 
-func TestComposeSkipsUnavailableFortune(t *testing.T) {
+// quoteServer serves one fixed quote and counts requests.
+func quoteServer(t *testing.T) (config.Quote, *atomic.Int32) {
+	t.Helper()
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		fmt.Fprint(w, `{"quote":"hello","author":"someone"}`)
+	}))
+	t.Cleanup(srv.Close)
+	return config.Quote{Enabled: true, URL: srv.URL, Wrap: 80}, &hits
+}
+
+func TestComposeSkipsUnavailableQuote(t *testing.T) {
 	cfg := config.Default()
-	cfg.Fortune.Dir = filepath.Join(t.TempDir(), "missing")
+	cfg.Quote.URL = "http://127.0.0.1:1/unreachable"
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
-	blocks := compose(cfg, time.Now(), false)
+	blocks := compose(cfg, time.Now, false)
 	if len(blocks) != 5 {
 		t.Fatalf("got %d blocks, want date, calendar and zones with separators", len(blocks))
 	}
 }
 
-func TestPreviewLeavesFortuneStateAlone(t *testing.T) {
-	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "cookie"), []byte("hello\n"), 0o644); err != nil {
-		t.Fatal(err)
+func TestComposeShowsQuoteWithAuthor(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	cfg := config.Default()
+	cfg.Quote, _ = quoteServer(t)
+	blocks := compose(cfg, time.Now, false)
+	if len(blocks) != 7 {
+		t.Fatalf("got %d blocks, want the quote included", len(blocks))
 	}
+	last := blocks[len(blocks)-1]
+	if len(last) != 2 || last[0].String() != "hello" || last[1].String() != "                -- someone" {
+		t.Errorf("quote block %q", last)
+	}
+}
+
+func TestPreviewLeavesQuoteStateAlone(t *testing.T) {
 	state := t.TempDir()
 	t.Setenv("XDG_STATE_HOME", state)
 	cfg := config.Default()
-	cfg.Fortune.Dir = dir
-	if blocks := compose(cfg, time.Now(), true); len(blocks) != 7 {
-		t.Fatalf("got %d blocks, want the fortune included", len(blocks))
+	cfg.Quote, _ = quoteServer(t)
+	if blocks := compose(cfg, time.Now, true); len(blocks) != 7 {
+		t.Fatalf("got %d blocks, want the quote included", len(blocks))
 	}
 	if entries, _ := os.ReadDir(state); len(entries) != 0 {
 		t.Errorf("preview wrote state: %v", entries)
@@ -115,20 +141,16 @@ func TestRootRunWithoutXIsSilent(t *testing.T) {
 	}
 }
 
-func TestComposeShowsFortuneWhenStateUnwritable(t *testing.T) {
-	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "cookie"), []byte("hello\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+func TestComposeSkipsQuoteWhenStateUnwritable(t *testing.T) {
 	state := filepath.Join(t.TempDir(), "file")
 	if err := os.WriteFile(state, nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("XDG_STATE_HOME", state) // a file, so the state dir cannot be created
 	cfg := config.Default()
-	cfg.Fortune.Dir = dir
-	if blocks := compose(cfg, time.Now(), false); len(blocks) != 7 {
-		t.Fatalf("got %d blocks, want the fortune shown", len(blocks))
+	cfg.Quote, _ = quoteServer(t)
+	if blocks := compose(cfg, time.Now, false); len(blocks) != 5 {
+		t.Fatalf("got %d blocks, want no quote: nothing is fetched without writable state", len(blocks))
 	}
 }
 
@@ -164,21 +186,18 @@ func TestLogfPrefixesEveryLine(t *testing.T) {
 }
 
 func TestComposeSeparatesEverySection(t *testing.T) {
-	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "cookie"), []byte("hello\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	full := config.Default()
-	full.Fortune.Dir = dir
+	full.Quote, _ = quoteServer(t)
 	bare := config.Default()
 	bare.TimeZones = nil
-	bare.Fortune.Enabled = false
+	bare.Quote.Enabled = false
 
 	for name, tc := range map[string]struct {
 		cfg    config.Config
 		blocks int
 	}{"all sections": {full, 7}, "date and calendar only": {bare, 3}} {
-		blocks := compose(tc.cfg, time.Now(), true)
+		blocks := compose(tc.cfg, time.Now, true)
 		if len(blocks) != tc.blocks {
 			t.Fatalf("%s: got %d blocks, want %d", name, len(blocks), tc.blocks)
 		}
@@ -187,5 +206,34 @@ func TestComposeSeparatesEverySection(t *testing.T) {
 				t.Errorf("%s: block %d separator=%v", name, i, isSeparator)
 			}
 		}
+	}
+}
+
+func TestPreviewWithCachedQuoteMakesNoRequest(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	cfg := config.Default()
+	var hits *atomic.Int32
+	cfg.Quote, hits = quoteServer(t)
+	compose(cfg, time.Now, false) // caches today's quote
+	compose(cfg, time.Now, true)
+	if n := hits.Load(); n != 1 {
+		t.Errorf("%d requests, want 1: the preview should reuse the cache", n)
+	}
+}
+
+func TestComposeReadsClockAfterQuote(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	cfg := config.Default()
+	cfg.Quote, _ = quoteServer(t)
+	base := time.Date(2026, 12, 23, 9, 0, 0, 0, time.Local)
+	calls := 0
+	clock := func() time.Time {
+		calls++
+		return base.Add(time.Duration(calls) * time.Second)
+	}
+	blocks := compose(cfg, clock, false)
+	want := layout.DateLine(base.Add(time.Duration(calls) * time.Second)).String()
+	if got := blocks[0][0].String(); calls < 2 || got != want {
+		t.Errorf("date line %q after %d clock reads, want %q: the last read, after the quote", got, calls, want)
 	}
 }

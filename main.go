@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Command background-image renders the date, a two-month calendar, the time
-// in several zones and a fortune onto the X root window.
+// in several zones and a daily quote onto the X root window.
 package main
 
 import (
@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"image"
 	"image/png"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -18,8 +19,8 @@ import (
 	"time"
 
 	"github.com/joncbenderkh/background-image/internal/config"
-	"github.com/joncbenderkh/background-image/internal/fortune"
 	"github.com/joncbenderkh/background-image/internal/layout"
+	"github.com/joncbenderkh/background-image/internal/quote"
 	"github.com/joncbenderkh/background-image/internal/render"
 	"github.com/joncbenderkh/background-image/internal/units"
 	"github.com/joncbenderkh/background-image/internal/xroot"
@@ -99,13 +100,13 @@ func renderPreview(cfg config.Config, output, size string) error {
 		return err
 	}
 	img := image.NewRGBA(image.Rect(0, 0, w, h))
-	painter.Paint(img, []image.Rectangle{img.Rect}, compose(cfg, time.Now(), true))
+	painter.Paint(img, []image.Rectangle{img.Rect}, compose(cfg, time.Now, true))
 	return writePNG(output, img)
 }
 
 // renderRoot reaches X before doing anything else, even loading the
 // config, so a run without a live X session exits silently: no errors,
-// no warnings, no fortune rotation.
+// no warnings, no quote fetch.
 func renderRoot(load func() (config.Config, error)) error {
 	if os.Getenv("DISPLAY") == "" {
 		return nil // no X session; the timer can outlive it
@@ -130,7 +131,7 @@ func renderRoot(load func() (config.Config, error)) error {
 		return err
 	}
 	img := image.NewRGBA(display.Size())
-	painter.Paint(img, display.Monitors(), compose(cfg, time.Now(), false))
+	painter.Paint(img, display.Monitors(), compose(cfg, time.Now, false))
 	return display.SetBackground(img)
 }
 
@@ -148,9 +149,19 @@ func newPainter(cfg config.Config) (render.Painter, error) {
 	return render.Painter{Face: face, Foreground: fg, Background: bg}, nil
 }
 
-// compose builds the wallpaper text. A preview picks a fortune without
-// advancing the desktop's rotation state.
-func compose(cfg config.Config, now time.Time, preview bool) []layout.Block {
+// compose builds the wallpaper text. A preview shows the cached quote, or
+// fetches one, without touching the day's quote state.
+// The quote is resolved first, because a fetch can take seconds, and the
+// clock is read afterwards so the times drawn are current.
+func compose(cfg config.Config, clock func() time.Time, preview bool) []layout.Block {
+	var quoteBlock layout.Block
+	if q := cfg.Quote; q.Enabled {
+		if text := quoteText(q, clock, preview); text != "" {
+			quoteBlock = layout.Wrap(text, q.Wrap)
+		}
+	}
+	now := clock()
+
 	firstWeekday, _ := cfg.FirstWeekday()
 	zones := make([]layout.Zone, 0, len(cfg.TimeZones))
 	for _, tz := range cfg.TimeZones {
@@ -165,22 +176,36 @@ func compose(cfg config.Config, now time.Time, preview bool) []layout.Block {
 	if len(zones) > 0 {
 		sections = append(sections, layout.Block{layout.ZoneLine(now, zones)})
 	}
-	if f := cfg.Fortune; f.Enabled {
-		var text string
-		var err error
-		if preview {
-			text, err = fortune.Pick(f.Dir, f.MaxLength)
-		} else {
-			text, err = fortune.Current(f.Dir, fortune.DefaultStatePath(), f.MaxLength, f.Rotate, now)
-		}
-		if err != nil {
-			logf(levelWarning, "fortune: %v", err)
-		}
-		if text != "" {
-			sections = append(sections, layout.Wrap(text, f.Wrap))
-		}
+	if quoteBlock != nil {
+		sections = append(sections, quoteBlock)
 	}
 	return layout.Separated(sections)
+}
+
+var httpClient = &http.Client{Timeout: 3 * time.Second}
+
+func quoteText(cfg config.Quote, clock func() time.Time, preview bool) string {
+	ctx := context.Background()
+	statePath := quote.DefaultStatePath(config.StateDir())
+	var q quote.Quote
+	var err error
+	if preview {
+		if q = quote.Cached(statePath); q.Text == "" {
+			q, err = quote.Fetch(ctx, httpClient, cfg.URL)
+		}
+	} else {
+		q, err = quote.Daily(ctx, httpClient, cfg.URL, statePath, clock)
+	}
+	if err != nil {
+		logf(levelWarning, "quote: %v", err)
+	}
+	if q.Text == "" {
+		return ""
+	}
+	if q.Author == "" {
+		return q.Text
+	}
+	return q.Text + "\n\t\t-- " + q.Author
 }
 
 // stderrIsJournal reports whether stderr is the journal stream systemd
@@ -203,7 +228,7 @@ func stderrIsJournal() bool {
 func acquireLock() (*os.File, error) {
 	dir := os.Getenv("XDG_RUNTIME_DIR")
 	if dir == "" {
-		dir = filepath.Dir(fortune.DefaultStatePath())
+		dir = config.StateDir()
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			return nil, err
 		}

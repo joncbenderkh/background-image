@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"image/color"
 	"io/fs"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -23,12 +24,10 @@ type TimeZone struct {
 	Label string `toml:"label"`
 }
 
-type Fortune struct {
-	Enabled   bool          `toml:"enabled"`
-	Dir       string        `toml:"dir"`
-	MaxLength int           `toml:"max_length"`
-	Wrap      int           `toml:"wrap"`
-	Rotate    time.Duration `toml:"rotate"`
+type Quote struct {
+	Enabled bool   `toml:"enabled"`
+	URL     string `toml:"url"`
+	Wrap    int    `toml:"wrap"`
 }
 
 type Config struct {
@@ -39,7 +38,7 @@ type Config struct {
 	Interval   time.Duration `toml:"interval"`
 	WeekStart  string        `toml:"week_start"`
 	TimeZones  []TimeZone    `toml:"timezones"`
-	Fortune    Fortune       `toml:"fortune"`
+	Quote      Quote         `toml:"quote"`
 }
 
 func Default() Config {
@@ -54,14 +53,22 @@ func Default() Config {
 			{Zone: "Asia/Bangkok", Label: "ICT"},
 			{Zone: "America/New_York"},
 		},
-		Fortune: Fortune{
-			Enabled:   true,
-			Dir:       "/usr/share/games/fortune",
-			MaxLength: 100,
-			Wrap:      80,
-			Rotate:    110 * time.Second,
+		Quote: Quote{
+			Enabled: true,
+			URL:     "https://dummyjson.com/quotes/random",
+			Wrap:    80,
 		},
 	}
+}
+
+// StateDir holds what the wallpaper keeps between runs: the day's quote,
+// and the run lock when XDG_RUNTIME_DIR is unset.
+func StateDir() string {
+	dir := os.Getenv("XDG_STATE_HOME")
+	if dir == "" {
+		dir = filepath.Join(os.Getenv("HOME"), ".local", "state")
+	}
+	return filepath.Join(dir, "background-image")
 }
 
 func DefaultPath() string {
@@ -117,11 +124,13 @@ func (c Config) Validate() error {
 			return fmt.Errorf("timezone %q: %w", tz.Zone, err)
 		}
 	}
-	if c.Fortune.Enabled && (c.Fortune.MaxLength <= 0 || c.Fortune.Wrap <= 0) {
-		return errors.New("fortune max_length and wrap must be positive")
-	}
-	if c.Fortune.Enabled && c.Fortune.Rotate < time.Second {
-		return fmt.Errorf("fortune rotate must be at least 1s, got %v (write durations as \"110s\")", c.Fortune.Rotate)
+	if c.Quote.Enabled {
+		if c.Quote.Wrap <= 0 {
+			return errors.New("quote wrap must be positive")
+		}
+		if u, err := url.Parse(c.Quote.URL); err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
+			return fmt.Errorf("quote url must be an http(s) URL, got %q", c.Quote.URL)
+		}
 	}
 	return nil
 }

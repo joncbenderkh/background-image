@@ -18,9 +18,8 @@ label = "ICT"
 [[timezones]]
 zone = "America/New_York"     # EST / EDT from tzdata
 
-[fortune]
+# One random quote a day, fetched after local midnight.
+[quote]
 enabled = true
-dir = "/usr/share/games/fortune"
-max_length = 100              # like fortune -s -n 100
+url = "https://dummyjson.com/quotes/random"  # any API returning {"quote", "author"}
 wrap = 80                     # columns
-rotate = "110s"               # how long one fortune stays up

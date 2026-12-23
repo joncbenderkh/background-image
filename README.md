@@ -1,7 +1,7 @@
 # background-image
 
 Renders the date, a two-month calendar with today highlighted, the time in
-configurable zones and a short fortune onto the X root window, once per
+configurable zones and a daily quote onto the X root window, once per
 monitor. A user systemd timer re-renders it every 10 seconds by default.
 
 ```
@@ -14,7 +14,8 @@ Su Mo Tu We Th Fr Sa  Su Mo Tu We Th Fr Sa
 ---------
 12-23 12:50:31 ICT   12-23 00:50:31 EST
 ---------
-I'm successful because I'm lucky.  The harder I work, the luckier I get.
+To Lengthen Thy Life, Lessen Thy Meals.
+                -- Benjamin Franklin
 ```
 
 ## Install
@@ -48,11 +49,30 @@ systemctl --user daemon-reload
 
 Then restore the `clock.sh` line in the i3 config if going back.
 
+## Daily quote
+
+The bottom section is one random quote a day from
+[dummyjson](https://dummyjson.com/docs/quotes), fetched the first time the
+wallpaper renders after local midnight and cached in
+`~/.local/state/background-image/quote.json`. While the API is unreachable,
+the previous quote stays up and the fetch is retried every 5 minutes. If
+that state directory cannot be written, no quote is fetched at all and every
+run logs a warning until it is fixed. Outside systemd, without
+`XDG_RUNTIME_DIR`, the run lock lives there too, so an unwritable state
+directory then stops the wallpaper from updating at all.
+
+Upgrading from the fortune version: replace the `[fortune]` section of
+`config.toml` with `[quote]` (see the example config) and delete `dir`,
+`max_length` and `rotate`. A disabled fortune does not carry over: if you
+had `enabled = false` under `[fortune]`, set it under `[quote]`, or the quote
+is fetched from dummyjson. Leftover keys are ignored but logged as warnings
+on every run. The old `fortune.txt` in the state directory can be deleted.
+
 ## Configure
 
 Copy [`config.example.toml`](config.example.toml) to
 `~/.config/background-image/config.toml`. Colors, font, timer interval, week
-start, time zones and the fortune (on/off, source, length, rotation) are all
+start, time zones and the quote (on/off, API URL, wrap width) are all
 settable. After changing `interval`, run `background-image -install` again.
 
 Other flags: `-o out.png [-size 1920x1080]` renders to a file instead of the

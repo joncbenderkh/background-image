@@ -33,7 +33,7 @@ func TestLoadOverridesDefaults(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.toml")
 	body := `foreground = "#00ff00"
 interval = "30s"
-[fortune]
+[quote]
 enabled = false
 [[timezones]]
 zone = "UTC"
@@ -48,7 +48,7 @@ zone = "UTC"
 	if cfg.Foreground != "#00ff00" || cfg.Background != "black" {
 		t.Errorf("colors %q/%q", cfg.Foreground, cfg.Background)
 	}
-	if cfg.Interval != 30*time.Second || cfg.Fortune.Enabled || cfg.Fortune.MaxLength != 100 {
+	if cfg.Interval != 30*time.Second || cfg.Quote.Enabled || cfg.Quote.Wrap != 80 {
 		t.Errorf("got %+v", cfg)
 	}
 	if len(cfg.TimeZones) != 1 || cfg.TimeZones[0] != (TimeZone{Zone: "UTC"}) {
@@ -68,11 +68,12 @@ func TestLoadMissingFile(t *testing.T) {
 
 func TestValidateRejects(t *testing.T) {
 	for name, mutate := range map[string]func(*Config){
-		"color":    func(c *Config) { c.Background = "nope" },
-		"interval": func(c *Config) { c.Interval = 0 },
-		"week":     func(c *Config) { c.WeekStart = "friday" },
-		"zone":     func(c *Config) { c.TimeZones = []TimeZone{{Zone: "Mars/Olympus"}} },
-		"rotate":   func(c *Config) { c.Fortune.Rotate = 110 },
+		"color":      func(c *Config) { c.Background = "nope" },
+		"interval":   func(c *Config) { c.Interval = 0 },
+		"week":       func(c *Config) { c.WeekStart = "friday" },
+		"zone":       func(c *Config) { c.TimeZones = []TimeZone{{Zone: "Mars/Olympus"}} },
+		"quote url":  func(c *Config) { c.Quote.URL = "dummyjson.com/quotes/random" },
+		"quote wrap": func(c *Config) { c.Quote.Wrap = 0 },
 	} {
 		cfg := Default()
 		mutate(&cfg)
