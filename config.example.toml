@@ -3,7 +3,7 @@
 
 foreground = "white"          # SVG color name or #rgb / #rrggbb
 background = "black"
-font = "/usr/share/fonts/google-noto-vf/NotoSansMono[wght].ttf"  # "" = embedded Go Mono
+font = "/usr/share/fonts/google-noto-vf/NotoSansMono[wght].ttf"  # "" or unreadable = embedded Go Mono
 font_size = 32
 interval = "10s"              # timer period; re-run `background-image -install` after changing
 week_start = "sunday"         # or "monday"

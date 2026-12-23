@@ -3,6 +3,18 @@
 Replaces the old `~/.local/bin/clock.sh` + `create_image.sh` (ImageMagick +
 hsetroot loop) with a Go binary run by a user systemd timer.
 
+## Issue tracker
+
+Issues live in **cairn**, not GitHub: workspace `background-image`
+(`e606507a70a5b328`), project `BGI`, through the `cairn` MCP server (every
+tool but `whoami`/`list_workspaces` takes `workspace: "e606507a70a5b328"`).
+Pick columns by `state` (`backlog`, `unstarted`, `started`, `completed`,
+`canceled`), never by name. Name the id in branches (`bgi-3-short-name`) and
+link it in PR bodies (`Implements
+[BGI-3](https://cairn.joncbender.workers.dev/w/e606507a70a5b328/issue/BGI-3)`);
+no GitHub closing keywords. The workflow (start, reference, finish) is in
+`~/projects/CLAUDE.md`.
+
 ## Decisions
 
 - License: GPL-3.0-or-later (`LICENSE`, SPDX headers in Go files).

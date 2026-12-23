@@ -31,6 +31,25 @@ environment (LightDM imports them; otherwise run
 `systemctl --user import-environment DISPLAY XAUTHORITY` from the window
 manager's startup).
 
+### Replacing clock.sh
+
+Both would repaint the root window every 10 seconds and fight over it, so
+retire the old loop when installing:
+
+1. Delete `exec_always --no-startup-id ~/.local/bin/clock.sh` from
+   `~/.config/i3/config`.
+2. Stop the running loop: `pkill -f '\.local/bin/clock\.sh'`.
+
+### Uninstall
+
+```sh
+systemctl --user disable --now background-image.timer
+rm ~/.config/systemd/user/background-image.{service,timer}
+systemctl --user daemon-reload
+```
+
+Then restore the `clock.sh` line in the i3 config if going back.
+
 ## Configure
 
 Copy [`config.example.toml`](config.example.toml) to
