@@ -18,8 +18,26 @@ func TestTimerUnit(t *testing.T) {
 }
 
 func TestServiceUnitQuotesArgs(t *testing.T) {
-	u := ServiceUnit([]string{"/opt/bg image", "-config", "/c.toml"})
-	if !strings.Contains(u, `ExecStart="/opt/bg image" "-config" "/c.toml"`+"\n") {
+	u := ServiceUnit([]string{"/opt/bg image", "-config", "/100%/$HOME.toml"})
+	if !strings.Contains(u, `ExecStart="/opt/bg image" "-config" "/100%%/$$HOME.toml"`+"\n") {
 		t.Errorf("service unit:\n%s", u)
+	}
+}
+
+func TestServiceUnitDisablesStartLimit(t *testing.T) {
+	if u := ServiceUnit([]string{"/bin/true"}); !strings.Contains(u, "StartLimitIntervalSec=0\n") {
+		t.Errorf("service unit keeps the default start limit:\n%s", u)
+	}
+}
+
+func TestServiceUnitKeepsUnprefixedStderr(t *testing.T) {
+	if u := ServiceUnit([]string{"/bin/true"}); !strings.Contains(u, "SyslogLevel=err\n") {
+		t.Errorf("panics would fall below LogLevelMax:\n%s", u)
+	}
+}
+
+func TestServiceUnitBoundsRunTime(t *testing.T) {
+	if u := ServiceUnit([]string{"/bin/true"}); !strings.Contains(u, "TimeoutStartSec=30s\n") {
+		t.Errorf("a hung run would block the timer forever:\n%s", u)
 	}
 }

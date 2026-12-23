@@ -24,16 +24,26 @@ const (
 func ServiceUnit(args []string) string {
 	quoted := make([]string, len(args))
 	for i, a := range args {
-		quoted[i] = strconv.Quote(a)
+		quoted[i] = execArg(a)
 	}
 	return fmt.Sprintf(`[Unit]
 Description=Render the clock wallpaper onto the X root window
+StartLimitIntervalSec=0
 
 [Service]
 Type=oneshot
+TimeoutStartSec=30s
 ExecStart=%s
+SyslogLevel=err
 LogLevelMax=notice
 `, strings.Join(quoted, " "))
+}
+
+// execArg quotes one ExecStart argument and escapes systemd's % specifiers
+// and $ variable expansion.
+func execArg(a string) string {
+	q := strings.ReplaceAll(strconv.Quote(a), "%", "%%")
+	return strings.ReplaceAll(q, "$", "$$")
 }
 
 func TimerUnit(interval time.Duration) string {
