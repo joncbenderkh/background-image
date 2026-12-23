@@ -93,3 +93,20 @@ func TestWrap(t *testing.T) {
 		}
 	}
 }
+
+func TestSeparated(t *testing.T) {
+	a, b, c := Block{Plain("a")}, Block{Plain("b")}, Block{Plain("c")}
+	got := Separated([]Block{a, b, c})
+	want := []string{"a", "---------", "b", "---------", "c"}
+	if len(got) != len(want) {
+		t.Fatalf("got %d blocks", len(got))
+	}
+	for i := range want {
+		if got[i][0].String() != want[i] {
+			t.Errorf("block %d: got %q, want %q", i, got[i][0].String(), want[i])
+		}
+	}
+	if len(Separated(nil)) != 0 || len(Separated([]Block{a})) != 1 {
+		t.Error("separator added around fewer than two sections")
+	}
+}

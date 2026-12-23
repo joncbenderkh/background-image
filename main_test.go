@@ -20,8 +20,8 @@ func TestComposeSkipsUnavailableFortune(t *testing.T) {
 	cfg.Fortune.Dir = filepath.Join(t.TempDir(), "missing")
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	blocks := compose(cfg, time.Now(), false)
-	if len(blocks) != 3 {
-		t.Fatalf("got %d blocks, want date, calendar and zones only", len(blocks))
+	if len(blocks) != 5 {
+		t.Fatalf("got %d blocks, want date, calendar and zones with separators", len(blocks))
 	}
 }
 
@@ -34,7 +34,7 @@ func TestPreviewLeavesFortuneStateAlone(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", state)
 	cfg := config.Default()
 	cfg.Fortune.Dir = dir
-	if blocks := compose(cfg, time.Now(), true); len(blocks) != 5 {
+	if blocks := compose(cfg, time.Now(), true); len(blocks) != 7 {
 		t.Fatalf("got %d blocks, want the fortune included", len(blocks))
 	}
 	if entries, _ := os.ReadDir(state); len(entries) != 0 {
@@ -127,7 +127,7 @@ func TestComposeShowsFortuneWhenStateUnwritable(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", state) // a file, so the state dir cannot be created
 	cfg := config.Default()
 	cfg.Fortune.Dir = dir
-	if blocks := compose(cfg, time.Now(), false); len(blocks) != 5 {
+	if blocks := compose(cfg, time.Now(), false); len(blocks) != 7 {
 		t.Fatalf("got %d blocks, want the fortune shown", len(blocks))
 	}
 }
