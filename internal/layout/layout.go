@@ -24,6 +24,18 @@ type Block []Line
 
 func Plain(s string) Line { return Line{{Text: s}} }
 
+// Separated puts a separator line between consecutive sections.
+func Separated(sections []Block) []Block {
+	blocks := make([]Block, 0, 2*len(sections))
+	for i, s := range sections {
+		if i > 0 {
+			blocks = append(blocks, Block{Plain("---------")})
+		}
+		blocks = append(blocks, s)
+	}
+	return blocks
+}
+
 func (l Line) Width() int {
 	n := 0
 	for _, s := range l {

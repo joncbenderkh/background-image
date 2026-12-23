@@ -86,3 +86,11 @@ func TestCurrentRotatesFutureDatedState(t *testing.T) {
 		t.Errorf("future-dated state kept %q", got)
 	}
 }
+
+func TestPickTrimsBlankEdgeLines(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "cookie"), "\n  \n   /\\ art\n\n")
+	if got, err := Pick(dir, 100); err != nil || got != "   /\\ art" {
+		t.Errorf("Pick = %q, %v", got, err)
+	}
+}

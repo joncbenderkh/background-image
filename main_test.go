@@ -20,8 +20,8 @@ func TestComposeSkipsUnavailableFortune(t *testing.T) {
 	cfg.Fortune.Dir = filepath.Join(t.TempDir(), "missing")
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	blocks := compose(cfg, time.Now(), false)
-	if len(blocks) != 3 {
-		t.Fatalf("got %d blocks, want date, calendar and zones only", len(blocks))
+	if len(blocks) != 5 {
+		t.Fatalf("got %d blocks, want date, calendar and zones with separators", len(blocks))
 	}
 }
 
@@ -34,7 +34,7 @@ func TestPreviewLeavesFortuneStateAlone(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", state)
 	cfg := config.Default()
 	cfg.Fortune.Dir = dir
-	if blocks := compose(cfg, time.Now(), true); len(blocks) != 5 {
+	if blocks := compose(cfg, time.Now(), true); len(blocks) != 7 {
 		t.Fatalf("got %d blocks, want the fortune included", len(blocks))
 	}
 	if entries, _ := os.ReadDir(state); len(entries) != 0 {
@@ -127,7 +127,7 @@ func TestComposeShowsFortuneWhenStateUnwritable(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", state) // a file, so the state dir cannot be created
 	cfg := config.Default()
 	cfg.Fortune.Dir = dir
-	if blocks := compose(cfg, time.Now(), false); len(blocks) != 5 {
+	if blocks := compose(cfg, time.Now(), false); len(blocks) != 7 {
 		t.Fatalf("got %d blocks, want the fortune shown", len(blocks))
 	}
 }
@@ -160,5 +160,32 @@ func TestLogfPrefixesEveryLine(t *testing.T) {
 	out, _ := io.ReadAll(r)
 	if got := string(out); got != "<4>background-image: a\n<4>b\n" {
 		t.Errorf("got %q", got)
+	}
+}
+
+func TestComposeSeparatesEverySection(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "cookie"), []byte("hello\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	full := config.Default()
+	full.Fortune.Dir = dir
+	bare := config.Default()
+	bare.TimeZones = nil
+	bare.Fortune.Enabled = false
+
+	for name, tc := range map[string]struct {
+		cfg    config.Config
+		blocks int
+	}{"all sections": {full, 7}, "date and calendar only": {bare, 3}} {
+		blocks := compose(tc.cfg, time.Now(), true)
+		if len(blocks) != tc.blocks {
+			t.Fatalf("%s: got %d blocks, want %d", name, len(blocks), tc.blocks)
+		}
+		for i, b := range blocks {
+			if isSeparator := b[0].String() == "---------"; isSeparator != (i%2 == 1) {
+				t.Errorf("%s: block %d separator=%v", name, i, isSeparator)
+			}
+		}
 	}
 }

@@ -158,12 +158,12 @@ func compose(cfg config.Config, now time.Time, preview bool) []layout.Block {
 		zones = append(zones, layout.Zone{Location: loc, Label: tz.Label})
 	}
 
-	blocks := []layout.Block{
+	sections := []layout.Block{
 		{layout.DateLine(now)},
 		layout.Calendar(now, firstWeekday),
 	}
 	if len(zones) > 0 {
-		blocks = append(blocks, layout.Block{layout.ZoneLine(now, zones)})
+		sections = append(sections, layout.Block{layout.ZoneLine(now, zones)})
 	}
 	if f := cfg.Fortune; f.Enabled {
 		var text string
@@ -177,10 +177,10 @@ func compose(cfg config.Config, now time.Time, preview bool) []layout.Block {
 			logf(levelWarning, "fortune: %v", err)
 		}
 		if text != "" {
-			blocks = append(blocks, layout.Block{layout.Plain("---------")}, layout.Wrap(text, f.Wrap))
+			sections = append(sections, layout.Wrap(text, f.Wrap))
 		}
 	}
-	return blocks
+	return layout.Separated(sections)
 }
 
 // stderrIsJournal reports whether stderr is the journal stream systemd
