@@ -52,3 +52,43 @@ func TestPaintStacksBlocksWithoutGap(t *testing.T) {
 		t.Error("a block boundary added vertical space")
 	}
 }
+
+func TestPaintDrawsCenteredDividerTick(t *testing.T) {
+	face, err := LoadFace("", 32)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fg, bg := color.RGBA{0xff, 0xff, 0xff, 0xff}, color.RGBA{0, 0, 0, 0xff}
+	p := Painter{Face: face, Foreground: fg, Background: bg}
+	row := layout.Line{{Text: "aa"}, {Text: "      ", Divider: true}, {Text: "bb"}}
+	block := layout.Block{row, row, row, row, row, row, row, row}
+	area := image.Rect(0, 0, 400, 600)
+	img := image.NewRGBA(area)
+	p.Paint(img, []image.Rectangle{area}, []layout.Block{block})
+
+	lineHeight := face.Metrics().Height.Ceil()
+	var columns []int
+	for x := area.Min.X; x < area.Max.X; x++ {
+		lit, first, last := 0, -1, -1
+		for y := area.Min.Y; y < area.Max.Y; y++ {
+			if img.RGBAAt(x, y) == fg {
+				lit++
+				if first < 0 {
+					first = y
+				}
+				last = y
+			}
+		}
+		if lit == 3*lineHeight && last-first+1 == lit {
+			columns = append(columns, x)
+		}
+	}
+	if len(columns) != 1 {
+		t.Fatalf("found %d solid %dpx-tall columns, want exactly one 1px divider", len(columns), 3*lineHeight)
+	}
+	advance, _ := face.GlyphAdvance('0')
+	left := (400 - advance.Round()*10) / 2
+	if want := left + advance.Round()*5; columns[0] < want-1 || columns[0] > want+1 {
+		t.Errorf("divider at x=%d, want the middle of the gap near x=%d", columns[0], want)
+	}
+}

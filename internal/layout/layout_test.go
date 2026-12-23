@@ -6,19 +6,20 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 func TestCalendarMatchesCal(t *testing.T) {
 	today := time.Date(2026, 12, 23, 9, 0, 0, 0, time.UTC)
 	want := []string{
-		"    December 2026    |     January 2027    ",
-		"Su Mo Tu We Th Fr Sa | Su Mo Tu We Th Fr Sa",
-		"       1  2  3  4  5 |                 1  2",
-		" 6  7  8  9 10 11 12 |  3  4  5  6  7  8  9",
-		"13 14 15 16 17 18 19 | 10 11 12 13 14 15 16",
-		"20 21 22 23 24 25 26 | 17 18 19 20 21 22 23",
-		"27 28 29 30 31       | 24 25 26 27 28 29 30",
-		"                     | 31                  ",
+		"    December 2026             January 2027    ",
+		"Su Mo Tu We Th Fr Sa      Su Mo Tu We Th Fr Sa",
+		"       1  2  3  4  5                      1  2",
+		" 6  7  8  9 10 11 12       3  4  5  6  7  8  9",
+		"13 14 15 16 17 18 19      10 11 12 13 14 15 16",
+		"20 21 22 23 24 25 26      17 18 19 20 21 22 23",
+		"27 28 29 30 31            24 25 26 27 28 29 30",
+		"                          31                  ",
 	}
 	got := Calendar(today, time.Sunday)
 	if len(got) != len(want) {
@@ -108,5 +109,23 @@ func TestSeparated(t *testing.T) {
 	}
 	if len(Separated(nil)) != 0 || len(Separated([]Block{a})) != 1 {
 		t.Error("separator added around fewer than two sections")
+	}
+}
+
+func TestCalendarMarksDividerGapOnEveryRow(t *testing.T) {
+	for i, line := range Calendar(time.Date(2026, 12, 23, 0, 0, 0, 0, time.UTC), time.Sunday) {
+		col, found := 0, false
+		for _, span := range line {
+			if span.Divider {
+				if found || col != monthWidth || span.Text != monthGap {
+					t.Fatalf("row %d: divider span %q at column %d", i, span.Text, col)
+				}
+				found = true
+			}
+			col += utf8.RuneCountInString(span.Text)
+		}
+		if !found {
+			t.Errorf("row %d has no divider gap", i)
+		}
 	}
 }

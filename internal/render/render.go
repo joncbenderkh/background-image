@@ -64,14 +64,34 @@ func (p Painter) paintArea(dst draw.Image, area image.Rectangle, blocks []layout
 			cols = max(cols, line.Width())
 		}
 		left := fixed.I(area.Min.X) + (fixed.I(area.Dx())-advance*fixed.Int26_6(cols))/2
+		top := baseline - m.Ascent.Ceil()
+		dividerX := -1
 		for _, line := range block {
 			x := left
 			for _, span := range line {
+				start := x
 				x = p.drawSpan(dst, span, x, baseline, m)
+				if span.Divider {
+					dividerX = ((start + x) / 2).Round()
+				}
 			}
 			baseline += lineHeight
 		}
+		if dividerX >= 0 {
+			p.drawDivider(dst, dividerX, top, top+len(block)*lineHeight, lineHeight)
+		}
 	}
+}
+
+// dividerLines is the divider's length in text lines.
+const dividerLines = 3
+
+// drawDivider draws a 1px vertical line dividerLines tall, centered
+// vertically between top and bottom at column x.
+func (p Painter) drawDivider(dst draw.Image, x, top, bottom, lineHeight int) {
+	length := min(dividerLines*lineHeight, bottom-top)
+	y := top + (bottom-top-length)/2
+	draw.Draw(dst, image.Rect(x, y, x+1, y+length), image.NewUniform(p.Foreground), image.Point{}, draw.Src)
 }
 
 func (p Painter) drawSpan(dst draw.Image, s layout.Span, x fixed.Int26_6, baseline int, m font.Metrics) fixed.Int26_6 {
