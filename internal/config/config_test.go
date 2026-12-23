@@ -6,6 +6,7 @@ import (
 	"image/color"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 )
@@ -40,7 +41,7 @@ zone = "UTC"
 	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	cfg, err := Load(path, true)
+	cfg, _, err := Load(path, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -50,17 +51,17 @@ zone = "UTC"
 	if cfg.Interval != 30*time.Second || cfg.Fortune.Enabled || cfg.Fortune.MaxLength != 100 {
 		t.Errorf("got %+v", cfg)
 	}
-	if len(cfg.TimeZones) != 1 || cfg.TimeZones[0].Zone != "UTC" {
+	if len(cfg.TimeZones) != 1 || cfg.TimeZones[0] != (TimeZone{Zone: "UTC"}) {
 		t.Errorf("timezones %+v", cfg.TimeZones)
 	}
 }
 
 func TestLoadMissingFile(t *testing.T) {
 	missing := filepath.Join(t.TempDir(), "none.toml")
-	if _, err := Load(missing, false); err != nil {
+	if _, _, err := Load(missing, false); err != nil {
 		t.Errorf("implicit missing config: %v", err)
 	}
-	if _, err := Load(missing, true); err == nil {
+	if _, _, err := Load(missing, true); err == nil {
 		t.Error("explicit missing config accepted")
 	}
 }
@@ -71,11 +72,40 @@ func TestValidateRejects(t *testing.T) {
 		"interval": func(c *Config) { c.Interval = 0 },
 		"week":     func(c *Config) { c.WeekStart = "friday" },
 		"zone":     func(c *Config) { c.TimeZones = []TimeZone{{Zone: "Mars/Olympus"}} },
+		"rotate":   func(c *Config) { c.Fortune.Rotate = 110 },
 	} {
 		cfg := Default()
 		mutate(&cfg)
 		if cfg.Validate() == nil {
 			t.Errorf("%s: invalid config accepted", name)
 		}
+	}
+}
+
+func TestLoadKeepsDefaultZonesWhenUnset(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	if err := os.WriteFile(path, []byte(`background = "navy"`+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, _, err := Load(path, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.TimeZones) != len(Default().TimeZones) || cfg.TimeZones[0] != Default().TimeZones[0] {
+		t.Errorf("timezones %+v", cfg.TimeZones)
+	}
+}
+
+func TestLoadReportsUnknownKeys(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	if err := os.WriteFile(path, []byte("fontsize = 48\n[fortunes]\nenabled = false\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, unknown, err := Load(path, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(unknown, []string{"fontsize", "fortunes", "fortunes.enabled"}) {
+		t.Errorf("unknown keys %q", unknown)
 	}
 }

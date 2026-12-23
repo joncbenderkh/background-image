@@ -72,17 +72,28 @@ func DefaultPath() string {
 	return filepath.Join(dir, "background-image", "config.toml")
 }
 
-// Load reads path over the defaults. A missing file at the default path
+// Load reads path over the defaults; a timezones list replaces the default
+// list rather than merging into it. A missing file at the default path
 // yields the defaults; a missing file at an explicit path is an error.
-func Load(path string, explicit bool) (Config, error) {
-	cfg := Default()
-	if _, err := toml.DecodeFile(path, &cfg); err != nil {
+// unknown lists keys in the file that match no setting, such as typos.
+func Load(path string, explicit bool) (cfg Config, unknown []string, err error) {
+	cfg = Default()
+	cfg.TimeZones = nil
+	md, err := toml.DecodeFile(path, &cfg)
+	if err != nil {
 		if !explicit && errors.Is(err, fs.ErrNotExist) {
-			return cfg, cfg.Validate()
+			defaults := Default()
+			return defaults, nil, defaults.Validate()
 		}
-		return cfg, fmt.Errorf("config %s: %w", path, err)
+		return cfg, nil, fmt.Errorf("config %s: %w", path, err)
 	}
-	return cfg, cfg.Validate()
+	if !md.IsDefined("timezones") {
+		cfg.TimeZones = Default().TimeZones
+	}
+	for _, key := range md.Undecoded() {
+		unknown = append(unknown, key.String())
+	}
+	return cfg, unknown, cfg.Validate()
 }
 
 func (c Config) Validate() error {
@@ -108,6 +119,9 @@ func (c Config) Validate() error {
 	}
 	if c.Fortune.Enabled && (c.Fortune.MaxLength <= 0 || c.Fortune.Wrap <= 0) {
 		return errors.New("fortune max_length and wrap must be positive")
+	}
+	if c.Fortune.Enabled && c.Fortune.Rotate < time.Second {
+		return fmt.Errorf("fortune rotate must be at least 1s, got %v (write durations as \"110s\")", c.Fortune.Rotate)
 	}
 	return nil
 }

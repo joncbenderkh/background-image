@@ -6,12 +6,15 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"image"
 	"image/png"
 	"os"
 	"path/filepath"
+	"strings"
+	"syscall"
 	"time"
 
 	"github.com/joncbenderkh/background-image/internal/config"
@@ -26,13 +29,25 @@ const version = "0.1.0"
 
 func main() {
 	if err := run(); err != nil {
-		prefix := ""
-		if os.Getenv("JOURNAL_STREAM") != "" {
-			prefix = "<3>"
-		}
-		fmt.Fprintf(os.Stderr, "%sbackground-image: %v\n", prefix, err)
+		logf(levelErr, "%v", err)
 		os.Exit(1)
 	}
+}
+
+const (
+	levelErr     = 3
+	levelWarning = 4
+)
+
+// logf writes to stderr, with a syslog level prefix when stderr is the
+// journal so the unit's LogLevelMax=notice keeps the message.
+func logf(level int, format string, args ...any) {
+	prefix := ""
+	if stderrIsJournal() {
+		prefix = fmt.Sprintf("<%d>", level)
+	}
+	msg := "background-image: " + fmt.Sprintf(format, args...)
+	fmt.Fprintln(os.Stderr, prefix+strings.ReplaceAll(msg, "\n", "\n"+prefix))
 }
 
 func run() error {
@@ -49,46 +64,82 @@ func run() error {
 	}
 	explicitConfig := false
 	flag.Visit(func(f *flag.Flag) { explicitConfig = explicitConfig || f.Name == "config" })
-	cfg, err := config.Load(*configPath, explicitConfig)
+	load := func() (config.Config, error) {
+		cfg, unknown, err := config.Load(*configPath, explicitConfig)
+		for _, key := range unknown {
+			logf(levelWarning, "config %s: unknown key %q ignored", *configPath, key)
+		}
+		return cfg, err
+	}
+
+	switch {
+	case *install:
+		cfg, err := load()
+		if err != nil {
+			return err
+		}
+		return installUnits(cfg, *configPath, explicitConfig)
+	case *output != "":
+		cfg, err := load()
+		if err != nil {
+			return err
+		}
+		return renderPreview(cfg, *output, *size)
+	}
+	return renderRoot(load)
+}
+
+func renderPreview(cfg config.Config, output, size string) error {
+	var w, h int
+	if _, err := fmt.Sscanf(size, "%dx%d", &w, &h); err != nil {
+		return fmt.Errorf("-size %q: %w", size, err)
+	}
+	painter, err := newPainter(cfg)
 	if err != nil {
 		return err
 	}
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	painter.Paint(img, []image.Rectangle{img.Rect}, compose(cfg, time.Now(), true))
+	return writePNG(output, img)
+}
 
-	if *install {
-		return installUnits(cfg, *configPath, explicitConfig)
+// renderRoot reaches X before doing anything else, even loading the
+// config, so a run without a live X session exits silently: no errors,
+// no warnings, no fortune rotation.
+func renderRoot(load func() (config.Config, error)) error {
+	if os.Getenv("DISPLAY") == "" {
+		return nil // no X session; the timer can outlive it
+	}
+	display, err := xroot.Open()
+	if err != nil {
+		return nil // X server gone (logged out) or unreachable; try next tick
+	}
+	defer display.Close()
+	lock, err := acquireLock()
+	if err != nil || lock == nil {
+		return err
+	}
+	defer lock.Close()
+	cfg, err := load()
+	if err != nil {
+		return err
 	}
 
 	painter, err := newPainter(cfg)
 	if err != nil {
 		return err
 	}
-	blocks, err := compose(cfg, time.Now())
-	if err != nil {
-		return err
-	}
-
-	if *output != "" {
-		var w, h int
-		if _, err := fmt.Sscanf(*size, "%dx%d", &w, &h); err != nil {
-			return fmt.Errorf("-size %q: %w", *size, err)
-		}
-		img := image.NewRGBA(image.Rect(0, 0, w, h))
-		painter.Paint(img, []image.Rectangle{img.Rect}, blocks)
-		return writePNG(*output, img)
-	}
-
-	display, err := xroot.Open()
-	if err != nil {
-		return err
-	}
-	defer display.Close()
 	img := image.NewRGBA(display.Size())
-	painter.Paint(img, display.Monitors(), blocks)
+	painter.Paint(img, display.Monitors(), compose(cfg, time.Now(), false))
 	return display.SetBackground(img)
 }
 
 func newPainter(cfg config.Config) (render.Painter, error) {
 	face, err := render.LoadFace(cfg.Font, cfg.FontSize)
+	if err != nil && cfg.Font != "" {
+		logf(levelWarning, "using embedded Go Mono: %v", err)
+		face, err = render.LoadFace("", cfg.FontSize)
+	}
 	if err != nil {
 		return render.Painter{}, err
 	}
@@ -97,7 +148,9 @@ func newPainter(cfg config.Config) (render.Painter, error) {
 	return render.Painter{Face: face, Foreground: fg, Background: bg}, nil
 }
 
-func compose(cfg config.Config, now time.Time) ([]layout.Block, error) {
+// compose builds the wallpaper text. A preview picks a fortune without
+// advancing the desktop's rotation state.
+func compose(cfg config.Config, now time.Time, preview bool) []layout.Block {
 	firstWeekday, _ := cfg.FirstWeekday()
 	zones := make([]layout.Zone, 0, len(cfg.TimeZones))
 	for _, tz := range cfg.TimeZones {
@@ -113,13 +166,60 @@ func compose(cfg config.Config, now time.Time) ([]layout.Block, error) {
 		blocks = append(blocks, layout.Block{layout.ZoneLine(now, zones)})
 	}
 	if f := cfg.Fortune; f.Enabled {
-		text, err := fortune.Current(f.Dir, fortune.DefaultStatePath(), f.MaxLength, f.Rotate, now)
+		var text string
+		var err error
+		if preview {
+			text, err = fortune.Pick(f.Dir, f.MaxLength)
+		} else {
+			text, err = fortune.Current(f.Dir, fortune.DefaultStatePath(), f.MaxLength, f.Rotate, now)
+		}
 		if err != nil {
+			logf(levelWarning, "fortune: %v", err)
+		}
+		if text != "" {
+			blocks = append(blocks, layout.Block{layout.Plain("---------")}, layout.Wrap(text, f.Wrap))
+		}
+	}
+	return blocks
+}
+
+// stderrIsJournal reports whether stderr is the journal stream systemd
+// connected, not merely inherited JOURNAL_STREAM from an ancestor.
+func stderrIsJournal() bool {
+	want := os.Getenv("JOURNAL_STREAM")
+	if want == "" {
+		return false
+	}
+	var st syscall.Stat_t
+	if err := syscall.Fstat(int(os.Stderr.Fd()), &st); err != nil {
+		return false
+	}
+	return want == fmt.Sprintf("%d:%d", st.Dev, st.Ino)
+}
+
+// acquireLock serializes root-window updates, as clock.sh's flock did, so
+// two concurrent runs cannot leak a retained pixmap. It returns nil without
+// error when another run holds the lock.
+func acquireLock() (*os.File, error) {
+	dir := os.Getenv("XDG_RUNTIME_DIR")
+	if dir == "" {
+		dir = filepath.Dir(fortune.DefaultStatePath())
+		if err := os.MkdirAll(dir, 0o755); err != nil {
 			return nil, err
 		}
-		blocks = append(blocks, layout.Block{layout.Plain("---------")}, layout.Wrap(text, f.Wrap))
 	}
-	return blocks, nil
+	f, err := os.OpenFile(filepath.Join(dir, "background-image.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		f.Close()
+		if errors.Is(err, syscall.EWOULDBLOCK) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("lock: %w", err)
+	}
+	return f, nil
 }
 
 func installUnits(cfg config.Config, configPath string, explicitConfig bool) error {
@@ -129,6 +229,9 @@ func installUnits(cfg config.Config, configPath string, explicitConfig bool) err
 	}
 	if exe, err = filepath.EvalSymlinks(exe); err != nil {
 		return err
+	}
+	if isTemporaryBuild(exe) {
+		return fmt.Errorf("refusing to install %s, a temporary go run build; go install first", exe)
 	}
 	args := []string{exe}
 	if explicitConfig {
@@ -157,4 +260,13 @@ func writePNG(path string, img image.Image) error {
 		return err
 	}
 	return f.Close()
+}
+
+func isTemporaryBuild(exe string) bool {
+	tmp, err := filepath.EvalSymlinks(os.TempDir())
+	if err != nil {
+		tmp = os.TempDir()
+	}
+	return strings.Contains(exe, string(filepath.Separator)+"go-build") ||
+		strings.HasPrefix(exe, tmp+string(filepath.Separator))
 }
