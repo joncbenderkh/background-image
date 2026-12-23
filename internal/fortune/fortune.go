@@ -73,7 +73,7 @@ func read(path string) ([]string, error) {
 	var fortunes []string
 	var cur strings.Builder
 	flush := func() {
-		if s := strings.TrimRight(cur.String(), "\n"); strings.TrimSpace(s) != "" {
+		if s := trimBlankLines(cur.String()); s != "" {
 			fortunes = append(fortunes, s)
 		}
 		cur.Reset()
@@ -107,4 +107,17 @@ func DefaultStatePath() string {
 // stale, so a corrected clock cannot pin one fortune for hours.
 func fresh(age, rotate time.Duration) bool {
 	return age >= 0 && age < rotate
+}
+
+// trimBlankLines drops empty or whitespace-only lines at either end but
+// keeps the indentation of the first real line, which ASCII art needs.
+func trimBlankLines(s string) string {
+	lines := strings.Split(s, "\n")
+	for len(lines) > 0 && strings.TrimSpace(lines[0]) == "" {
+		lines = lines[1:]
+	}
+	for len(lines) > 0 && strings.TrimSpace(lines[len(lines)-1]) == "" {
+		lines = lines[:len(lines)-1]
+	}
+	return strings.Join(lines, "\n")
 }
