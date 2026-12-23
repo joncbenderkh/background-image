@@ -55,7 +55,18 @@ The bottom section is one random quote a day from
 [dummyjson](https://dummyjson.com/docs/quotes), fetched the first time the
 wallpaper renders after local midnight and cached in
 `~/.local/state/background-image/quote.json`. While the API is unreachable,
-the previous quote stays up and the fetch is retried every 5 minutes.
+the previous quote stays up and the fetch is retried every 5 minutes. If
+that state directory cannot be written, no quote is fetched at all and every
+run logs a warning until it is fixed. Outside systemd, without
+`XDG_RUNTIME_DIR`, the run lock lives there too, so an unwritable state
+directory then stops the wallpaper from updating at all.
+
+Upgrading from the fortune version: replace the `[fortune]` section of
+`config.toml` with `[quote]` (see the example config) and delete `dir`,
+`max_length` and `rotate`. A disabled fortune does not carry over: if you
+had `enabled = false` under `[fortune]`, set it under `[quote]`, or the quote
+is fetched from dummyjson. Leftover keys are ignored but logged as warnings
+on every run. The old `fortune.txt` in the state directory can be deleted.
 
 ## Configure
 
