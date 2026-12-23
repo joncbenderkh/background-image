@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -154,12 +155,12 @@ func merge(l Line) Line {
 	return out
 }
 
-// Wrap expands tabs and breaks lines longer than width at spaces, keeping
+// Wrap expands tabs, drops other control characters and breaks lines longer than width at spaces, keeping
 // the original line structure.
 func Wrap(text string, width int) Block {
 	var block Block
 	for _, raw := range strings.Split(strings.TrimRight(text, "\n"), "\n") {
-		line := expandTabs(raw)
+		line := strings.TrimRight(expandTabs(raw), " ")
 		for utf8.RuneCountInString(line) > width {
 			runes := []rune(line)
 			indent := len(line) - len(strings.TrimLeft(line, " "))
@@ -183,6 +184,9 @@ func expandTabs(s string) string {
 			n := 8 - col%8
 			b.WriteString(strings.Repeat(" ", n))
 			col += n
+			continue
+		}
+		if unicode.IsControl(r) {
 			continue
 		}
 		b.WriteRune(r)

@@ -67,6 +67,20 @@ func TestZoneLine(t *testing.T) {
 	}
 }
 
+func TestWrapDropsControlCharacters(t *testing.T) {
+	if got := Wrap("alert\a\a!\r", 80)[0].String(); got != "alert!" {
+		t.Errorf("got %q", got)
+	}
+}
+
+func TestWrapAddsNoBlankLineForTrailingSpace(t *testing.T) {
+	got := Wrap("abc def \nnext", 7)
+	want := []string{"abc def", "next"}
+	if len(got) != len(want) || got[0].String() != want[0] || got[1].String() != want[1] {
+		t.Errorf("got %q", got)
+	}
+}
+
 func TestWrap(t *testing.T) {
 	got := Wrap("one two three four\n\t-- Al\n\tsupercalifragilistic\n", 14)
 	want := []string{"one two three", "four", "        -- Al", "        superc", "alifragilistic"}
